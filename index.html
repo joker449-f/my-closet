@@ -29,7 +29,6 @@ p{margin:0 0 12px}.mute{color:var(--mute);font-size:14px}
 .btn{min-height:44px;padding:0 18px;border:1px solid var(--line);background:#fff;border-radius:10px;font-weight:600}
 .btn.main{background:var(--accent);border-color:var(--accent);color:#fff}
 .btn.warn{color:var(--warn)}
-#tools{flex-wrap:nowrap;gap:6px}#tools .btn{padding:0 4px;font-size:15px}
 .btn:disabled{opacity:.45}
 .row{display:flex;gap:10px;flex-wrap:wrap}.row>.grow{flex:1}
 .chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -16px 12px;padding:3px 16px}
@@ -66,8 +65,15 @@ label.f,.f{display:block;margin:18px 0 0}.f>span{display:block;font-weight:600;m
 .tray{display:flex;gap:10px;overflow-x:auto;margin:0 -16px;padding:4px 16px 10px}
 .tray button{flex:none;width:92px;border:0;background:none;padding:0;font-size:13px;text-align:left}
 .tray .tile{margin-bottom:4px}.tray button[aria-pressed=true] .tile{outline:2px solid var(--accent)}
-.log{display:flex;gap:12px;align-items:center;border-bottom:1px solid var(--line);padding:12px 0}
-.log .thumbs{display:flex;gap:6px;flex:1;overflow:hidden}.log img{width:48px;height:60px;object-fit:contain;background:var(--tile);border-radius:6px;padding:4px}
+.photos{display:grid;grid-template-columns:1fr 1fr;gap:10px}.photos .photo{height:230px}.photos .btn{width:100%;margin-top:8px}
+input[type=date]{width:100%;min-width:0;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff;-webkit-appearance:none;appearance:none}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.trip{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:14px 0}
+.trip b{display:block;font-size:18px}.thumbs{display:flex;gap:6px;overflow:hidden;margin-top:10px}
+.thumbs img,.pack img{flex:none;width:48px;height:60px;object-fit:contain;background:var(--tile);border-radius:6px;padding:4px}
+.pack{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.pack input{width:24px;height:24px;margin:0;accent-color:var(--accent);flex:none}.pack:has(:checked) span{color:var(--mute);text-decoration:line-through}
+.tray .fit{width:120px}.tray .fit .canvas{margin-bottom:4px}.tray button[aria-pressed=true] .canvas{outline:2px solid var(--accent)}
 .facts{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;margin:18px 0}.facts dt{color:var(--mute)}.facts dd{margin:0}
 .empty{padding:36px 0;max-width:420px}
 #toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 76px);transform:translateX(-50%);background:var(--ink);color:#fff;padding:11px 18px;border-radius:10px;z-index:20;width:max-content;max-width:90vw;margin:0;border:0;inset-block-start:auto}
@@ -78,12 +84,13 @@ label.f,.f{display:block;margin:18px 0 0}.f>span{display:block;font-weight:600;m
 <main id="view"></main>
 <nav aria-label="Main">
   <button data-tab="closet">Closet</button><button data-tab="outfits">Outfits</button>
-  <button data-tab="suggest">Suggest</button><button data-tab="log">Worn</button>
+  <button data-tab="suggest">Suggest</button><button data-tab="trips">Trips</button>
 </nav>
 <dialog id="dlg"><div class="sheet" id="sheet"></div></dialog>
 <div id="toast" role="status" popover="manual"></div>
 <script>
 'use strict';
+const VERSION=2; // keep in step with the number in sw.js
 /* ---------- Lists you can edit ---------- */
 const CATS=[['top','Tops'],['bottom','Bottoms'],['dress','Dresses'],['outer','Outerwear'],['shoes','Shoes'],['bag','Bags'],['acc','Accessories']];
 // name, swatch, hue (null = neutral, goes with everything)
@@ -96,35 +103,40 @@ const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelecto
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
-const daysAgo=d=>Math.round((new Date(today())-new Date(d))/864e5);
-const ago=d=>{const n=daysAgo(d);return n<=0?'today':n===1?'yesterday':n+' days ago'};
+const day=d=>new Date(d+'T12:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+const plural=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
+const size=b=>b<1e6?Math.ceil(b/1e3)+' KB':b<1e9?(b/1e6).toFixed(b<1e7?1:0)+' MB':(b/1e9).toFixed(1)+' GB';
 const catName=c=>(CATS.find(x=>x[0]===c)||['','Other'])[1];
 const thisSeason=()=>['Winter','Winter','Spring','Spring','Spring','Summer','Summer','Summer','Fall','Fall','Fall','Winter'][new Date().getMonth()];
 let toastT;
 function toast(m){const t=$('#toast');t.textContent=m;try{t.hidePopover();t.showPopover()}catch{}clearTimeout(toastT);toastT=setTimeout(()=>{try{t.hidePopover()}catch{}},2600)}
 
 /* ---------- Storage (on this device only) ---------- */
-const STORES=['items','outfits','wears'];
-const S={items:[],outfits:[],wears:[]};
+const STORES=['items','outfits','trips'];
+const S={items:[],outfits:[],trips:[]};
 let db=null;
-const openDB=()=>new Promise((ok,no)=>{const r=indexedDB.open('my-closet',1);
-  r.onupgradeneeded=()=>STORES.forEach(s=>r.result.createObjectStore(s,{keyPath:'id'}));
-  r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const openDB=()=>new Promise((ok,no)=>{const r=indexedDB.open('my-closet',2);
+  r.onupgradeneeded=()=>STORES.forEach(s=>r.result.objectStoreNames.contains(s)||r.result.createObjectStore(s,{keyPath:'id'}));
+  r.onblocked=()=>toast('Close other My Closet windows to finish updating');
+  r.onsuccess=()=>{r.result.onversionchange=()=>r.result.close();ok(r.result)};r.onerror=()=>no(r.error)});
 function tx(store,mode,fn){return new Promise((ok,no)=>{if(!db)return ok();const t=db.transaction(store,mode),r=fn(t.objectStore(store));
   t.oncomplete=()=>ok(r&&r.result);t.onerror=t.onabort=()=>no(t.error)})}
 async function put(store,o){await tx(store,'readwrite',s=>s.put(o));const i=S[store].findIndex(x=>x.id===o.id);i<0?S[store].push(o):S[store][i]=o}
 async function del(store,id){await tx(store,'readwrite',s=>s.delete(id));S[store]=S[store].filter(x=>x.id!==id)}
 const urls=new Map();
-function src(it){const c=urls.get(it.id);if(c&&c.b===it.photo)return c.u;if(c)URL.revokeObjectURL(c.u);const u=URL.createObjectURL(it.photo);urls.set(it.id,{b:it.photo,u});return u}
+function src(it,side='photo'){const k=it.id+side,b=it[side],c=urls.get(k);if(c&&c.b===b)return c.u;if(c)URL.revokeObjectURL(c.u);const u=URL.createObjectURL(b);urls.set(k,{b,u});return u}
 const item=id=>S.items.find(x=>x.id===id);
-const wearsOf=id=>S.wears.filter(w=>w.items.includes(id));
-const lastWorn=id=>wearsOf(id).map(w=>w.date).sort().pop();
-async function logWear(ids){const key=[...ids].sort().join(),d=today();
-  if(S.wears.some(w=>w.date===d&&[...w.items].sort().join()===key))return toast('Already logged today');
-  await put('wears',{id:uid(),date:d,items:[...ids]});toast('Logged as worn today')}
-async function removeItem(id){for(const o of S.outfits.filter(o=>o.pieces.some(p=>p.id===id))){
-    const n={...o,pieces:o.pieces.filter(p=>p.id!==id)};n.pieces.length?await put('outfits',n):await del('outfits',o.id)}
-  await del('items',id)}
+const fit=id=>S.outfits.find(o=>o.id===id);
+/* Everything to pack: the pieces of each outfit plus the extras, each listed once. */
+const packList=t=>[...new Set([...t.outfits.map(fit).filter(Boolean).flatMap(o=>o.pieces.map(p=>p.id)),...t.items])].map(item).filter(Boolean).sort((a,b)=>CATS.findIndex(c=>c[0]===a.cat)-CATS.findIndex(c=>c[0]===b.cat));
+/* Deleting an outfit keeps its clothes on any trip that used it. */
+async function removeOutfit(id){const ids=(fit(id)?.pieces||[]).map(p=>p.id);
+  for(const t of S.trips.filter(t=>t.outfits.includes(id)))await put('trips',{...t,outfits:t.outfits.filter(x=>x!==id),items:[...new Set([...t.items,...ids])]});
+  await del('outfits',id)}
+async function removeItem(id){
+  for(const o of S.outfits.filter(o=>o.pieces.some(p=>p.id===id))){const n={...o,pieces:o.pieces.filter(p=>p.id!==id)};n.pieces.length?await put('outfits',n):await removeOutfit(o.id)}
+  for(const t of S.trips.filter(t=>t.items.includes(id)||t.packed.includes(id)))await put('trips',{...t,items:t.items.filter(x=>x!==id),packed:t.packed.filter(x=>x!==id)});
+  await del('items',id);for(const k of['photo','back']){const c=urls.get(id+k);if(c){URL.revokeObjectURL(c.u);urls.delete(id+k)}}}
 
 /* Shrinks the photo, and trims empty space around transparent cutouts so items match in size. */
 async function preparePhoto(file){
@@ -146,13 +158,13 @@ async function preparePhoto(file){
 let tab='closet';
 const F={q:'',cat:'',color:'',season:'',occ:''};
 const opt=(list,val,all)=>`<option value="">${all}</option>`+list.map(x=>`<option${x===val?' selected':''}>${x}</option>`).join('');
-const img=it=>`<img src="${src(it)}" alt="" draggable="false">`;
+const img=it=>`<img src="${src(it)}" alt="" loading="lazy" decoding="async" draggable="false">`;
 const flat=pieces=>pieces.filter(p=>item(p.id)).map(p=>`<span class="piece" style="left:${+p.x}%;top:${+p.y}%;width:${+p.w}%">${img(item(p.id))}</span>`).join('');
 const fits=(it,season,occ)=>(!season||!it.seasons.length||it.seasons.includes(season))&&(!occ||!it.occasions.length||it.occasions.includes(occ));
 
 function render(){
   $$('nav button').forEach(b=>b.dataset.tab===tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
-  ({closet:vCloset,outfits:vOutfits,suggest:vSuggest,log:vLog})[tab]();
+  ({closet:vCloset,outfits:vOutfits,suggest:vSuggest,trips:vTrips})[tab]();
 }
 const head=(t,b='')=>`<header><h1>${t}</h1><div class="row">${b}</div></header>`;
 const emptyCloset=`<div class="empty"><h2>Your closet is empty</h2><p>Add your first piece with a photo, or load sample clothes to try things out.</p><div class="row"><button class="btn main" data-act="add">Add item</button><button class="btn" data-act="samples">Load samples</button></div></div>`;
@@ -163,7 +175,7 @@ function vCloset(){
   $('#view').innerHTML=head('My Closet',b)+
   `<div class="chips" role="group" aria-label="Category">${[['','All'],...CATS].map(([k,n])=>`<button class="chip" data-cat="${k}" aria-pressed="${F.cat===k}">${n}</button>`).join('')}</div>
   <input type="search" id="q" placeholder="Search name, brand or notes" aria-label="Search" value="${esc(F.q)}">
-  <div class="filters"><select data-f="color" aria-label="Color">${opt(COLORS.map(c=>c[0]),F.color,'Color')}</select><select data-f="season" aria-label="Season">${opt(SEASONS,F.season,'Season')}</select><select data-f="occ" aria-label="Occasion">${opt(OCCASIONS,F.occ,'Occasion')}</select></div>
+  <div class="filters"><select data-f="color" aria-label="Color">${opt(COLORS.map(c=>c[0]),F.color,'Any color')}</select><select data-f="season" aria-label="Season">${opt(SEASONS,F.season,'Any season')}</select><select data-f="occ" aria-label="Occasion">${opt(OCCASIONS,F.occ,'Any occasion')}</select></div>
   <div class="grid" id="grid"></div>`;
   drawGrid();
 }
@@ -177,10 +189,13 @@ function vOutfits(){
   (!S.items.length?emptyCloset:S.outfits.length?`<div class="grid">${[...S.outfits].sort((a,b)=>b.added-a.added).map(o=>`<button class="card" data-outfit="${esc(o.id)}"><span class="canvas" style="margin-bottom:8px">${flat(o.pieces)}</span><b>${esc(o.name)}</b></button>`).join('')}</div>`:
   '<div class="empty"><p>No saved outfits yet. Put one together yourself, or save one from Suggest.</p></div>');
 }
-function vLog(){
-  const l=[...S.wears].sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));
-  $('#view').innerHTML=head('Worn')+(l.length?l.map(w=>`<div class="log"><div style="width:84px"><b>${new Date(w.date+'T12:00').toLocaleDateString(undefined,{month:'short',day:'numeric'})}</b><div class="mute">${ago(w.date)}</div></div><div class="thumbs">${w.items.map(item).filter(Boolean).map(i=>`<img src="${src(i)}" alt="${esc(i.name)}">`).join('')||'<span class="mute">Items deleted</span>'}</div><button class="btn" data-unwear="${esc(w.id)}">Undo</button></div>`).join(''):
-  '<div class="empty"><p>Nothing logged yet. Open an item or outfit and tap “Wore this today”. Suggestions use this to favor pieces you haven’t worn lately.</p></div>');
+const tripDates=t=>t.start&&t.end&&t.start!==t.end?day(t.start)+' to '+day(t.end):t.start||t.end?day(t.start||t.end):'';
+function vTrips(){
+  const l=[...S.trips].sort((a,b)=>(b.start||'9999').localeCompare(a.start||'9999')||b.added-a.added);
+  $('#view').innerHTML=head('Trips',S.items.length?'<button class="btn main" data-act="newtrip">New trip</button>':'')+
+  (!S.items.length?emptyCloset:l.length?l.map(t=>{const p=packList(t),n=p.filter(i=>t.packed.includes(i.id)).length;
+    return`<button class="trip" data-trip="${esc(t.id)}"><b>${esc(t.name)}</b><span class="mute">${[tripDates(t),plural(t.outfits.length,'outfit'),`${n} of ${p.length} packed`].filter(Boolean).join(' · ')}</span><span class="thumbs">${p.slice(0,12).map(img).join('')}</span></button>`}).join(''):
+  '<div class="empty"><p>No trips yet. Create one, pick the outfits and extra clothes you’re bringing, and you’ll get a packing list to check off.</p></div>');
 }
 
 /* ---------- Suggestions ---------- */
@@ -196,9 +211,6 @@ function judge(items){
     if(g<=50){s=2;why=n+' sit close together, so they blend.'}else if(g>=140){s=2;why=n+' are near opposites, so they contrast well.'}else{s=-1;why=n+' is a bolder mix.'}}
   else{s=-4;why='A colorful mix.'}
   if(items.filter(i=>i.pattern).length>1)s-=3;
-  let rest=null,most=-1;
-  for(const i of items){const l=lastWorn(i.id),n=l?Math.min(30,daysAgo(l)):30;s+=n/30*1.5;if(n<3)s-=2;if(l&&daysAgo(l)>most){most=daysAgo(l);rest=i}}
-  if(rest&&most>=7)why+=` You last wore ${rest.name} ${most} days ago.`;
   return{s,why};
 }
 function suggest(){
@@ -224,7 +236,7 @@ function vSuggest(){
   const L=G.look,ch=(k,list)=>`<div class="chips" role="group" aria-label="${k}">${list.map(x=>`<button class="chip" data-g="${k}" data-v="${x}" aria-pressed="${G[k]===x}">${x}</button>`).join('')}</div>`;
   $('#view').innerHTML=head('Suggest')+ch('season',SEASONS)+ch('occ',OCCASIONS)+(L?
   `<div style="max-width:440px"><div class="canvas">${flat(layout(L.items))}</div><p style="margin:14px 0 4px"><b>${L.items.map(i=>esc(i.name)).join(', ')}</b></p><p class="mute">${esc(L.why)}</p>
-  <div class="row"><button class="btn main grow" data-act="another">Another look</button><button class="btn grow" data-act="savelook">Save outfit</button><button class="btn grow" data-act="wearlook">Wore this today</button></div></div>`:
+  <div class="row"><button class="btn main grow" data-act="another">Another look</button><button class="btn grow" data-act="savelook">Save outfit</button></div></div>`:
   `<div class="empty"><p>Not enough ${G.season.toLowerCase()} ${G.occ.toLowerCase()} pieces yet. A suggestion needs a top and a bottom, or a dress. Try another season or occasion, or add more items.</p></div>`);
 }
 
@@ -238,16 +250,17 @@ const top_=t=>`<header><h1 style="font-size:22px">${t}</h1><button class="btn" d
 /* First tap arms a delete button, second tap deletes. */
 function sure(b){if(b.dataset.armed)return true;b.dataset.armed=1;const t=b.textContent;b.textContent='Tap again to delete';setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent=t}},3500);return false}
 
-function showItem(id){const i=item(id);if(!i)return;const n=wearsOf(id).length,l=lastWorn(id);
-  open(top_(esc(i.name))+`<div class="photo" style="height:min(56vh,440px);cursor:default">${img(i)}</div>
-  <dl class="facts"><dt>Category</dt><dd>${catName(i.cat)}</dd>${i.brand?`<dt>Brand</dt><dd>${esc(i.brand)}</dd>`:''}<dt>Color</dt><dd>${esc(i.colors.join(', ')||'Not set')}${i.pattern?', patterned':''}</dd><dt>Season</dt><dd>${esc(i.seasons.join(', ')||'All')}</dd><dt>Occasion</dt><dd>${esc(i.occasions.join(', ')||'Any')}</dd><dt>Worn</dt><dd>${n?`${n} time${n>1?'s':''}, last ${ago(l)}`:'Not yet'}</dd>${i.notes?`<dt>Notes</dt><dd>${esc(i.notes)}</dd>`:''}</dl>
-  <div class="row"><button class="btn main grow" data-wear="${esc(id)}">Wore this today</button><button class="btn grow" data-edit="${esc(id)}">Edit</button><button class="btn warn grow" data-delitem="${esc(id)}">Delete</button></div>`)}
+function showItem(id,side='photo'){const i=item(id);if(!i)return;if(!i.back)side='photo';
+  open(top_(esc(i.name))+(i.back?`<div class="chips wrap" role="group" aria-label="Photo" style="margin-bottom:10px">${[['photo','Front'],['back','Back']].map(([k,n])=>`<button class="chip" data-side="${k}" data-of="${esc(id)}" aria-pressed="${side===k}">${n}</button>`).join('')}</div>`:'')+
+  `<div class="photo" style="height:min(56vh,440px);cursor:default"><img src="${src(i,side)}" alt="${side==='back'?'Back':'Front'} of ${esc(i.name)}"></div>
+  <dl class="facts"><dt>Category</dt><dd>${catName(i.cat)}</dd>${i.brand?`<dt>Brand</dt><dd>${esc(i.brand)}</dd>`:''}<dt>Color</dt><dd>${esc(i.colors.join(', ')||'Not set')}${i.pattern?', patterned':''}</dd><dt>Season</dt><dd>${esc(i.seasons.join(', ')||'All')}</dd><dt>Occasion</dt><dd>${esc(i.occasions.join(', ')||'Any')}</dd>${i.notes?`<dt>Notes</dt><dd>${esc(i.notes)}</dd>`:''}</dl>
+  <div class="row"><button class="btn main grow" data-edit="${esc(id)}">Edit</button><button class="btn warn grow" data-delitem="${esc(id)}">Delete</button></div>`)}
 
 let E=null;
 function editItem(id){
-  const i=id&&item(id);E=i?structuredClone(i):{id:uid(),name:'',cat:F.cat||'top',brand:'',colors:[],pattern:false,seasons:[],occasions:[],notes:'',photo:null,added:Date.now()};
+  const i=id&&item(id);E=i?structuredClone(i):{id:uid(),name:'',cat:F.cat||'top',brand:'',colors:[],pattern:false,seasons:[],occasions:[],notes:'',photo:null,back:null,added:Date.now()};
   const multi=(k,list)=>`<div class="chips wrap" role="group">${list.map(x=>{const n=x[0].length>1?x[0]:x;return`<button type="button" class="chip" data-m="${k}" data-v="${n}" aria-pressed="${E[k].includes(n)}">${k==='colors'?`<i class="dot" style="background:${x[1]}"></i>`:''}${n}</button>`}).join('')}</div>`;
-  open(top_(i?'Edit item':'Add item')+`<label class="photo"><img id="pv" alt="Item photo" hidden><span class="hint" id="ph">Choose photo</span><input type="file" id="file" accept="image/*" aria-label="Choose photo"></label>
+  open(top_(i?'Edit item':'Add item')+`<div class="photos">${[['photo','Front photo'],['back','Back photo (optional)']].map(([k,n])=>`<div><label class="photo"><img id="pv_${k}" alt="${n}" hidden><span class="hint" id="ph_${k}">${n}</span><input type="file" id="file_${k}" data-photo="${k}" accept="image/*" aria-label="${n}"></label>${k==='back'?'<button type="button" class="btn" id="noback" data-act="noback" hidden>Remove back</button>':''}</div>`).join('')}</div>
   <label class="f"><span>Name</span><input type="text" id="e_name" maxlength="60" placeholder="White linen shirt" value="${esc(E.name)}"></label>
   <label class="f"><span>Category</span><select id="e_cat">${CATS.map(([k,n])=>`<option value="${k}"${E.cat===k?' selected':''}>${n}</option>`).join('')}</select></label>
   <div class="f"><span>Color</span>${multi('colors',COLORS)}</div>
@@ -257,13 +270,16 @@ function editItem(id){
   <label class="f"><span>Brand (optional)</span><input type="text" id="e_brand" maxlength="60" value="${esc(E.brand)}"></label>
   <label class="f"><span>Notes (optional)</span><textarea id="e_notes" rows="2" maxlength="500">${esc(E.notes)}</textarea></label>
   <div class="row" style="margin-top:22px"><button class="btn main grow" data-act="saveitem">Save item</button></div>`);
-  if(i)preview(i.photo);
+  busy=0;for(const k of['photo','back'])preview(k);
 }
-let pvUrl;
-function preview(b){if(pvUrl)URL.revokeObjectURL(pvUrl);pvUrl=URL.createObjectURL(b);$('#pv').src=pvUrl;$('#pv').hidden=false;$('#ph').hidden=true}
+let busy=0;const pvUrl={};
+const HINT={photo:'Front photo',back:'Back photo (optional)'};
+function preview(k){const b=E[k],v=$('#pv_'+k),h=$('#ph_'+k);if(pvUrl[k])URL.revokeObjectURL(pvUrl[k]);pvUrl[k]=b?URL.createObjectURL(b):'';
+  if(b)v.src=pvUrl[k];else v.removeAttribute('src');v.hidden=!b;h.hidden=!!b;h.textContent=HINT[k];$('#noback').hidden=!E.back}
 async function saveItem(){
   E.name=$('#e_name').value.trim();E.cat=$('#e_cat').value;E.brand=$('#e_brand').value.trim();E.notes=$('#e_notes').value.trim();
-  if(!E.photo){toast('Choose a photo first');dlg.scrollTop=0;return}
+  if(busy)return toast('Photo is still loading');
+  if(!E.photo){toast('Choose a front photo first');dlg.scrollTop=0;return}
   if(!E.name){toast('Give the item a name');$('#e_name').focus();return}
   await put('items',E);close();toast('Saved')}
 
@@ -276,7 +292,7 @@ function editOutfit(o){O=o?structuredClone(o):{id:uid(),name:'',pieces:[],added:
   <p class="mute" id="tip"></p>
   <div class="chips" role="group" aria-label="Category" id="tcats"></div><div class="tray" id="tray"></div>
   <label class="f" style="margin-top:8px"><span>Outfit name</span><input type="text" id="o_name" maxlength="60" placeholder="Friday dinner" value="${esc(O.name)}"></label>
-  <div class="row" style="margin-top:18px"><button class="btn main grow" data-act="saveoutfit">Save outfit</button>${saved?`<button class="btn grow" data-act="wearoutfit">Wore this today</button><button class="btn warn grow" data-act="deloutfit">Delete</button>`:''}</div>`);
+  <div class="row" style="margin-top:18px"><button class="btn main grow" data-act="saveoutfit">Save outfit</button>${saved?`<button class="btn warn grow" data-act="deloutfit">Delete</button>`:''}</div>`);
   drawCanvas();drawTray()}
 function drawCanvas(){
   $('#cv').innerHTML=O.pieces.map((p,n)=>`<button type="button" class="piece${n===sel?' sel':''}" data-n="${n}" aria-label="${esc(item(p.id).name)}" style="left:${+p.x}%;top:${+p.y}%;width:${+p.w}%">${img(item(p.id))}</button>`).join('');
@@ -301,35 +317,78 @@ function pieceCmd(c){const p=O.pieces[sel];if(!p)return;
   drawCanvas()}
 async function saveOutfit(){if(!O.pieces.length)return toast('Add at least one piece');O.name=$('#o_name').value.trim()||'Outfit '+(S.outfits.length+1);await put('outfits',O);close();toast('Outfit saved')}
 
+/* Trips */
+let T=null,tripCat='';
+function showTrip(id){const t=S.trips.find(x=>x.id===id);if(!t)return;const p=packList(t),fs=t.outfits.map(fit).filter(Boolean);
+  open(top_(esc(t.name))+`${tripDates(t)?`<p class="mute">${tripDates(t)}</p>`:''}${t.notes?`<p>${esc(t.notes)}</p>`:''}
+  ${fs.length?`<h2>Outfits</h2><div class="grid">${fs.map(o=>`<div><span class="canvas" style="margin-bottom:8px">${flat(o.pieces)}</span><b>${esc(o.name)}</b></div>`).join('')}</div>`:''}
+  <h2>Packing list <span class="mute" id="packn"></span></h2>${p.map(i=>`<label class="pack"><input type="checkbox" data-pack="${esc(i.id)}" data-of="${esc(id)}"${t.packed.includes(i.id)?' checked':''}>${img(i)}<span>${esc(i.name)}</span></label>`).join('')||'<p class="mute">Nothing here yet. Tap Edit to add outfits or clothes.</p>'}
+  <div class="row" style="margin-top:22px"><button class="btn main grow" data-edittrip="${esc(id)}">Edit</button><button class="btn warn grow" data-deltrip="${esc(id)}">Delete</button></div>`);
+  packCount(t)}
+function packCount(t){const p=packList(t);$('#packn').textContent=p.length?`${p.filter(i=>t.packed.includes(i.id)).length} of ${p.length} packed`:''}
+function editTrip(id){const t=S.trips.find(x=>x.id===id);T=t?structuredClone(t):{id:uid(),name:'',start:'',end:'',notes:'',outfits:[],items:[],packed:[],added:Date.now()};tripCat='';
+  open(top_(t?'Edit trip':'New trip')+`<label class="f" style="margin-top:0"><span>Trip name</span><input type="text" id="t_name" maxlength="60" placeholder="Weekend in Chicago" value="${esc(T.name)}"></label>
+  <div class="two"><label class="f"><span>From</span><input type="date" id="t_start" value="${esc(T.start)}"></label><label class="f"><span>To</span><input type="date" id="t_end" value="${esc(T.end)}"></label></div>
+  <h2>Outfits</h2>${S.outfits.length?`<div class="tray">${[...S.outfits].sort((a,b)=>b.added-a.added).map(o=>`<button type="button" class="fit" data-tfit="${esc(o.id)}" aria-pressed="${T.outfits.includes(o.id)}"><span class="canvas">${flat(o.pieces)}</span>${esc(o.name)}</button>`).join('')}</div>`:'<p class="mute">No saved outfits yet. You can add single pieces below, and outfits later.</p>'}
+  <h2>Extra clothes</h2><div class="chips" role="group" aria-label="Category" id="ttcats"></div><div class="tray" id="ttray"></div>
+  <p class="mute" id="tcount"></p>
+  <label class="f"><span>Notes (optional)</span><textarea id="t_notes" rows="2" maxlength="500">${esc(T.notes)}</textarea></label>
+  <div class="row" style="margin-top:22px"><button class="btn main grow" data-act="savetrip">Save trip</button></div>`);
+  drawTripTray();tripCount()}
+const tripCount=()=>{$('#tcount').textContent=plural(packList(T).length,'piece')+' to pack'};
+function drawTripTray(){
+  $('#ttcats').innerHTML=[['','All'],...CATS].filter(c=>!c[0]||S.items.some(i=>i.cat===c[0])).map(([k,n])=>`<button class="chip" data-ttc="${k}" aria-pressed="${tripCat===k}">${n}</button>`).join('');
+  $('#ttray').innerHTML=S.items.filter(i=>!tripCat||i.cat===tripCat).map(i=>`<button type="button" data-titem="${esc(i.id)}" aria-pressed="${T.items.includes(i.id)}"><span class="tile">${img(i)}</span>${esc(i.name)}</button>`).join('')}
+async function saveTrip(){T.name=$('#t_name').value.trim();T.start=$('#t_start').value;T.end=$('#t_end').value;T.notes=$('#t_notes').value.trim();
+  if(!T.name){toast('Give the trip a name');$('#t_name').focus();return}
+  if(T.start&&T.end&&T.end<T.start)return toast('The end date is before the start date');
+  const ids=packList(T).map(i=>i.id);T.packed=T.packed.filter(x=>ids.includes(x));
+  await put('trips',T);showTrip(T.id);toast('Trip saved')}
+const flip=(a,v)=>{const n=a.indexOf(v);n<0?a.push(v):a.splice(n,1);return n<0};
+
 /* Backup */
 let backup=null;
 function settings(){backup=null;const s=S.items.some(i=>i.sample);
   open(top_('Backup')+`<p>Your closet is stored only on this device. If you delete the app or lose your phone, it’s gone unless you have a backup file.</p>
-  <p class="mute">${S.items.length} items, ${S.outfits.length} outfits, ${S.wears.length} worn entries</p>
+  <p class="mute">${plural(S.items.length,'item')}, ${plural(S.outfits.length,'outfit')}, ${plural(S.trips.length,'trip')}. Photos use ${size(S.items.reduce((n,i)=>n+i.photo.size+(i.back?.size||0),0))} on this device.</p>
   <div class="row"><button class="btn main grow" data-act="export"${S.items.length?'':' disabled'}>Create backup</button></div>
   <h2>Restore</h2><p class="mute">Adds everything from a backup file. Items already here are updated, not duplicated.</p><label class="f" style="margin:0"><input type="file" id="restore" accept=".json,application/json" aria-label="Choose backup file"></label>
-  ${s?'<h2>Sample clothes</h2><div class="row"><button class="btn warn" data-act="nosamples">Remove samples</button></div>':''}`)}
+  ${s?'<h2>Sample clothes</h2><div class="row"><button class="btn warn" data-act="nosamples">Remove samples</button></div>':''}<p class="mute" style="margin-top:24px">App version ${VERSION}</p>`)}
 const b64=b=>new Promise((ok,no)=>{const r=new FileReader;r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(b)});
 async function doExport(btn){
   if(backup){ // second tap: share sheet on a phone, download on a computer
     if(matchMedia('(pointer:coarse)').matches&&navigator.canShare?.({files:[backup]})){try{await navigator.share({files:[backup]})}catch(e){if(e.name!=='AbortError')toast('Couldn’t open sharing')}return}
     const a=document.createElement('a');a.href=URL.createObjectURL(backup);a.download=backup.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),6e4);return}
   btn.disabled=true;btn.textContent='Preparing…';
-  const parts=['{"app":"my-closet","version":1,"items":['];
-  for(const[n,i]of S.items.entries())parts.push((n?',':'')+JSON.stringify({...i,photo:await b64(i.photo)}));
-  parts.push('],"outfits":',JSON.stringify(S.outfits),',"wears":',JSON.stringify(S.wears),'}');
+  // One record per line, so a large closet never has to fit in memory at once.
+  const line=o=>new Blob([JSON.stringify(o)+'\n']),parts=[line({app:'my-closet',version:2})];
+  for(const i of S.items)parts.push(line({items:{...i,photo:await b64(i.photo),back:i.back?await b64(i.back):null}}));
+  for(const s of['outfits','trips'])for(const o of S[s])parts.push(line({[s]:o}));
+  parts.push(line({end:true}));
   backup=new File(parts,`my-closet-backup-${today()}.json`,{type:'application/json'});btn.disabled=false;btn.textContent='Save backup file'}
+const strs=a=>Array.isArray(a)?a.map(String):[],ymd=d=>/^\d{4}-\d\d-\d\d$/.test(d)?d:'';
+function photoFrom(u){const m=/^data:(image\/[\w+.-]+);base64,/.exec(u);if(!m)throw Error('photo');return new Blob([Uint8Array.from(atob(u.slice(m[0].length)),c=>c.charCodeAt(0))],{type:m[1]})}
+const CLEAN={
+  items:i=>({id:String(i.id),name:String(i.name),cat:CATS.some(c=>c[0]===i.cat)?i.cat:'acc',brand:String(i.brand||''),notes:String(i.notes||''),colors:strs(i.colors),seasons:strs(i.seasons),occasions:strs(i.occasions),pattern:!!i.pattern,sample:!!i.sample,added:+i.added||0,photo:photoFrom(i.photo),back:i.back?photoFrom(i.back):null}),
+  outfits:o=>({id:String(o.id),name:String(o.name),added:+o.added||0,pieces:o.pieces.map(p=>({id:String(p.id),x:+p.x||0,y:+p.y||0,w:+p.w||30}))}),
+  trips:t=>({id:String(t.id),name:String(t.name),start:ymd(t.start),end:ymd(t.end),notes:String(t.notes||''),outfits:strs(t.outfits),items:strs(t.items),packed:strs(t.packed),added:+t.added||0})};
+async function* lines(file){const rd=file.stream().getReader(),dec=new TextDecoder();let buf=[];
+  for(;;){const{done,value}=await rd.read();if(done)break;const a=dec.decode(value,{stream:true}).split('\n');
+    buf.push(a[0]);for(let n=1;n<a.length;n++){yield buf.join('');buf=[a[n]]}}
+  const last=buf.join('');if(last)yield last}
 async function restore(file){
+  let ok=false,end=false,n=0;
   try{
-    const d=JSON.parse(await file.text());if(d.app!=='my-closet'||!Array.isArray(d.items))throw 0;
-    const strs=a=>Array.isArray(a)?a.map(String):[];
-    const items=d.items.map(i=>{const m=/^data:(image\/[\w+.-]+);base64,(.*)$/s.exec(i.photo);if(!m)throw 0;
-      return{id:String(i.id),name:String(i.name),cat:CATS.some(c=>c[0]===i.cat)?i.cat:'acc',brand:String(i.brand||''),notes:String(i.notes||''),colors:strs(i.colors),seasons:strs(i.seasons),occasions:strs(i.occasions),pattern:!!i.pattern,sample:!!i.sample,added:+i.added||0,photo:new Blob([Uint8Array.from(atob(m[2]),c=>c.charCodeAt(0))],{type:m[1]})}});
-    const outfits=(d.outfits||[]).map(o=>({id:String(o.id),name:String(o.name),added:+o.added||0,pieces:o.pieces.map(p=>({id:String(p.id),x:+p.x||0,y:+p.y||0,w:+p.w||30}))}));
-    const wears=(d.wears||[]).filter(w=>/^\d{4}-\d\d-\d\d$/.test(w.date)).map(w=>({id:String(w.id),date:w.date,items:strs(w.items)}));
-    for(const i of items)await put('items',i);for(const o of outfits)await put('outfits',o);for(const w of wears)await put('wears',w);
-    close();toast(`Restored ${items.length} items`)
-  }catch(e){console.error(e);toast('That file isn’t a My Closet backup')}}
+    for await(const l of lines(file)){const d=JSON.parse(l);
+      if(!ok){if(d.app!=='my-closet')throw Error('not a backup');ok=true;
+        if(Array.isArray(d.items)){ // backups made by version 1: one big record
+          const all=['items','outfits'].map(s=>[s,(d[s]||[]).map(CLEAN[s])]);for(const[s,a]of all)for(const o of a)await put(s,o);n=d.items.length;end=true;break}
+        continue}
+      if(d.end){end=true;break}
+      for(const s of STORES)if(d[s]){await put(s,CLEAN[s](d[s]));if(s==='items')n++}}
+    if(!ok||!end)throw Error('incomplete');
+    close();toast(`Restored ${plural(n,'item')}`)
+  }catch(e){console.error(e);toast(!ok?'That file isn’t a My Closet backup':`Restore stopped early. ${plural(n,'item')} restored.`)}}
 
 /* Samples */
 async function samples(){
@@ -350,11 +409,10 @@ async function samples(){
 const ACT={
   add:()=>editItem(),samples,settings,close,saveitem:saveItem,newfit:()=>editOutfit(),saveoutfit:saveOutfit,export:doExport,
   pattern:b=>{E.pattern=!E.pattern;b.setAttribute('aria-pressed',E.pattern)},
-  wearoutfit:()=>O.pieces.length?logWear(O.pieces.map(p=>p.id)):toast('Add at least one piece'),
-  deloutfit:async b=>{if(sure(b)){await del('outfits',O.id);close();toast('Outfit deleted')}},
+  noback:()=>{E.back=null;preview('back')},newtrip:()=>editTrip(),savetrip:saveTrip,
+  deloutfit:async b=>{if(sure(b)){await removeOutfit(O.id);close();toast('Outfit deleted')}},
   another:()=>{G.look=suggest();render()},
   savelook:async()=>{const n=`${G.occ} ${G.season.toLowerCase()} look`,c=S.outfits.filter(o=>o.name.startsWith(n)).length;await put('outfits',{id:uid(),name:c?`${n} ${c+1}`:n,pieces:layout(G.look.items),added:Date.now()});toast('Saved to Outfits')},
-  wearlook:()=>logWear(G.look.items.map(i=>i.id)),
   nosamples:async b=>{if(!sure(b))return;for(const i of S.items.filter(i=>i.sample))await removeItem(i.id);close();toast('Samples removed')}};
 document.addEventListener('click',async e=>{
   const b=e.target.closest('button');if(!b)return;const d=b.dataset;
@@ -366,10 +424,15 @@ document.addEventListener('click',async e=>{
     else if(d.outfit)editOutfit(S.outfits.find(o=>o.id===d.outfit));
     else if(d.g){G[d.g]=d.v;G.look=null;render()}
     else if(d.m){const a=E[d.m],n=a.indexOf(d.v);n<0?a.push(d.v):a.splice(n,1);b.setAttribute('aria-pressed',n<0)}
-    else if(d.wear){await logWear([d.wear]);showItem(d.wear)}
+    else if(d.side)showItem(d.of,d.side);
     else if(d.edit)editItem(d.edit);
     else if(d.delitem){if(sure(b)){await removeItem(d.delitem);close();toast('Deleted')}}
-    else if(d.unwear){await del('wears',d.unwear);render()}
+    else if(d.trip)showTrip(d.trip);
+    else if(d.edittrip)editTrip(d.edittrip);
+    else if(d.deltrip){if(sure(b)){await del('trips',d.deltrip);close();toast('Trip deleted')}}
+    else if(d.tfit){b.setAttribute('aria-pressed',flip(T.outfits,d.tfit));tripCount()}
+    else if(d.titem){b.setAttribute('aria-pressed',flip(T.items,d.titem));tripCount()}
+    else if('ttc'in d){tripCat=d.ttc;drawTripTray()}
     else if(d.pc)pieceCmd(d.pc);
     else if('tc'in d){trayCat=d.tc;drawTray()}
     else if(d.tray){const n=O.pieces.findIndex(p=>p.id===d.tray);
@@ -380,14 +443,18 @@ document.addEventListener('click',async e=>{
 document.addEventListener('input',e=>{if(e.target.id==='q'){F.q=e.target.value;drawGrid()}});
 document.addEventListener('change',async e=>{const t=e.target;
   if(t.dataset.f){F[t.dataset.f]=t.value;drawGrid()}
-  if(t.id==='file'&&t.files[0]){const me=E;$('#ph').hidden=false;$('#ph').textContent='Loading…';
-    try{const b=await preparePhoto(t.files[0]);if(E===me&&$('#pv')){E.photo=b;preview(b)}}catch(err){console.error(err);if($('#ph'))$('#ph').textContent='Choose photo';toast('Couldn’t read that photo. Try a JPG or PNG.')}}
+  if(t.dataset.pack){const o=S.trips.find(x=>x.id===t.dataset.of),packed=o.packed.filter(x=>x!==t.dataset.pack);if(t.checked)packed.push(t.dataset.pack);
+    const n={...o,packed};try{await put('trips',n);packCount(n)}catch(err){console.error(err);t.checked=!t.checked;toast('Couldn’t save that')}}
+  if(t.dataset.photo&&t.files[0]){const me=E,k=t.dataset.photo,h=$('#ph_'+k),f=t.files[0];h.hidden=false;h.textContent='Loading…';$('#pv_'+k).hidden=true;busy++;
+    try{const b=await preparePhoto(f);if(E===me)E[k]=b}catch(err){console.error(err);toast('Couldn’t read that photo. Try a JPG or PNG.')}
+    if(E===me){busy--;t.value='';if(h.isConnected)preview(k)}}
   if(t.id==='restore'&&t.files[0])restore(t.files[0])});
 
 (async()=>{
   try{db=await openDB();for(const s of STORES)S[s]=await tx(s,'readonly',o=>o.getAll())||[];navigator.storage?.persist?.().catch(()=>{})}
   catch(e){console.warn(e);db=null;toast('Preview only: changes won’t be kept here')}
   render();
+  if(navigator.serviceWorker?.controller)navigator.serviceWorker.addEventListener('controllerchange',()=>toast('Update downloaded. Close and reopen the app to use it.'));
   try{await navigator.serviceWorker?.register('sw.js')}catch{}
 })();
 </script>

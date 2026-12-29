@@ -1,6 +1,6 @@
 // Keeps a copy of the app on the phone so it opens offline.
 // Change this number whenever index.html changes, or phones keep the old version.
-const CACHE = 'my-closet-v1';
+const CACHE = 'my-closet-v2';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
